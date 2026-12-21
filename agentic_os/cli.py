@@ -232,7 +232,8 @@ def main():
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))
     except (ph.Error, OSError, ValueError) as exc:
-        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        payload = exc.payload() if isinstance(exc, ph.Error) else {"error": str(exc)}
+        print(json.dumps(payload), file=sys.stderr)
         sys.exit(1)
 
 

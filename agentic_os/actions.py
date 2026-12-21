@@ -436,8 +436,8 @@ def execute(name, steps, actor="agent"):
     results = []
     with ph.lock(ph.folder(name) / "input.lock"):
         for i, s in enumerate(steps, 1):
-            ph.allowed(name, actor)
             try:
+                ph.allowed(name, actor)
                 title = {
                     "open": "Open app",
                     "key": "Press key",
@@ -469,7 +469,17 @@ def execute(name, steps, actor="agent"):
                     else s.op.replace("_", " ").title() + " failed"
                 )
                 ph.event(name, actor, message, False)
-                raise Error(f"Step {i} ({s.op}): {exc}") from exc
+                raise Error(
+                    f"Step {i} ({s.op}): {exc}",
+                    completed_steps=len(results),
+                    failed_step=i,
+                    failed_op=s.op,
+                    recovery=(
+                        "Wait for control if needed, then inspect the current screen. "
+                        "The failed step may have changed it. Do not replay the batch."
+                    ),
+                    **exc.details,
+                ) from exc
             ph.event(name, actor, describe(s))
             results.append({"op": s.op, **data})
     return {"phone": name, "results": results}

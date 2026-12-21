@@ -1,6 +1,8 @@
+import json
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP, Image
+from mcp.types import CallToolResult, TextContent
 
 from . import actions as act
 from . import phones as ph
@@ -23,16 +25,29 @@ def phone_power(phone: str, action: Literal["start", "stop"]) -> dict:
     return ph.start(phone) if action == "start" else ph.stop(phone)
 
 
+def _execute(phone, steps, *, inspect=False):
+    try:
+        result = act.execute(phone, steps)
+        return result["results"][0] if inspect else result
+    except ph.Error as exc:
+        data = exc.payload()
+        return CallToolResult(
+            isError=True,
+            content=[TextContent(type="text", text=json.dumps(data))],
+            structuredContent=data,
+        )
+
+
 @server.tool()
 def inspect_screen(phone: str) -> dict:
     """Read labels, bounds and clickable elements on a phone."""
-    return act.execute(phone, [act.Inspect(op="inspect")])["results"][0]
+    return _execute(phone, [act.Inspect(op="inspect")], inspect=True)
 
 
 @server.tool()
 def run_batch(phone: str, steps: act.Batch) -> dict:
     """Run ordered Android actions, stopping on first error. Click by exact text, description, full or short resource ID. Set scroll to down or up to search beyond the visible screen."""
-    return act.execute(phone, steps)
+    return _execute(phone, steps)
 
 
 @server.tool()

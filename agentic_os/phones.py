@@ -26,7 +26,12 @@ SDKMANAGER = str(HOST.command_tool(SDK, "sdkmanager"))
 
 
 class Error(Exception):
-    pass
+    def __init__(self, message, **details):
+        super().__init__(message)
+        self.details = details
+
+    def payload(self):
+        return {"error": str(self), **self.details}
 
 
 def initialize():

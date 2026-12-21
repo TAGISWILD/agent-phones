@@ -70,7 +70,7 @@ def build(port=8765):
 
     @api.exception_handler(ph.Error)
     async def on_error(_, exc):
-        return JSONResponse({"error": str(exc)}, status_code=409)
+        return JSONResponse(exc.payload(), status_code=409)
 
     def actor(request):
         return "owner" if request.state.owner else "agent"

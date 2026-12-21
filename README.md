@@ -214,7 +214,7 @@ The tools are `list_phones`, `phone_power`, `list_apps`, `run_batch`, `inspect_s
 
 - **App compatibility** depends on the emulator image and the app. AOS checks for recorded startup crashes. A successful launch request alone does not establish that an app works. See the [Android 16 launch comparison](docs/startup-compatibility.md) for the reported Clash of Clans startup failure on Apple silicon.
 - **Screen inspection** relies on Android accessibility data. If a screen changes too often for Android to return a UI tree, use `./aos screenshot pixel screen.png`.
-- **Failed batches** preserve earlier actions. Check the failed step and inspect the phone before retrying.
+- **Failed batches** preserve earlier actions. CLI, REST and MCP execution errors include `completed_steps`, the one-based `failed_step`, `failed_op` and a `recovery` hint. After owner release, inspect the screen before sending any remaining actions. Even the failed step may have changed the screen. Cleanup, including Home, requires an explicit action.
 
 Default phones use Android 16 Google APIs without the Play Store. Install compatible single APKs directly. Apps requiring certified hardware, Play Integrity, cellular service, protected display capture or particular sensors may have limited functionality. Audio and cameras are disabled. The dashboard polls screenshots, so gestures and animations have some lag. Text injection accepts printable ASCII. Custom drawing and protected screens may expose few UI elements.
 
