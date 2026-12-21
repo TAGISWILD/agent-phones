@@ -212,7 +212,7 @@ The tools are `list_phones`, `phone_power`, `list_apps`, `run_batch`, `inspect_s
 
 ## Current limits
 
-- **App compatibility** depends on the emulator image and the app. AOS checks for recorded startup crashes. A successful launch request alone does not establish that an app works.
+- **App compatibility** depends on the emulator image and the app. AOS checks for recorded startup crashes. A successful launch request alone does not establish that an app works. See the [Android 16 launch comparison](docs/startup-compatibility.md) for the reported Clash of Clans startup failure on Apple silicon.
 - **Screen inspection** relies on Android accessibility data. If a screen changes too often for Android to return a UI tree, use `./aos screenshot pixel screen.png`.
 - **Failed batches** preserve earlier actions. Check the failed step and inspect the phone before retrying.
 

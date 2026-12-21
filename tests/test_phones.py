@@ -250,12 +250,16 @@ def test_progress_privacy_and_failures(phone, monkeypatch):
 
 
 @pytest.mark.parametrize("new_crash", [True, False])
+@pytest.mark.parametrize(
+    "reason,expected",
+    [(4, "REASON_CRASH"), (5, "REASON_CRASH_NATIVE"), (1, "crash description")],
+)
 def test_android_launch_status_can_hide_an_immediate_crash(
-    phone, monkeypatch, new_crash
+    phone, monkeypatch, new_crash, reason, expected
 ):
-    record = """ApplicationExitInfo #0:
+    record = f"""ApplicationExitInfo #0:
         timestamp=2026-12-20 18:48:12.513 pid=2535 realUid=10214
-        process=org.example.game reason=4 (APP CRASH(EXCEPTION)) subreason=0
+        process=org.example.game reason={reason} (private text) subreason=0
         description=crash state=empty trace=null"""
     history = iter(["" if new_crash else record, record])
 
@@ -270,8 +274,11 @@ def test_android_launch_status_can_hide_an_immediate_crash(
     monkeypatch.setattr(p, "ready", p.read)
     steps = a.validate([{"op": "open", "package": "org.example.game"}])
     if new_crash:
-        with pytest.raises(p.Error, match="crashed during startup"):
+        with pytest.raises(p.Error, match="crashed during startup") as error:
             a.execute(phone, steps)
+        assert str(error.value).endswith(f"({expected})")
+        assert "private" not in str(error.value)
+        assert "2535" not in str(error.value)
         assert not p.events(phone)[0]["ok"]
     else:
         a.execute(phone, steps)

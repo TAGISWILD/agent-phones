@@ -328,7 +328,7 @@ class LaunchCrash(Error):
 
 def crash_records(phone, package):
     output = adb(phone, "shell", "dumpsys", "activity", "exit-info", package)
-    crashes = set()
+    crashes = {}
     for entry in output.split("ApplicationExitInfo #")[1:]:
         process = re.search(r"process=(\S+) reason=(\d+) ", entry)
         stamp = re.search(r"timestamp=(.+?) pid=(\d+)", entry)
@@ -336,7 +336,10 @@ def crash_records(phone, package):
             continue
         # ApplicationExitInfo may record EXIT_SELF with a crash description.
         if process[2] in {"4", "5"} or "description=crash " in entry:
-            crashes.add(stamp.groups())
+            crashes[stamp.groups()] = {
+                "4": "REASON_CRASH",
+                "5": "REASON_CRASH_NATIVE",
+            }.get(process[2], "crash description")
     return crashes
 
 
@@ -390,8 +393,11 @@ def perform(p, s, actor):
         )
         # am can return "Status: ok" even when initialization failed.
         time.sleep(0.35)
-        if crash_records(p, s.package) - before:
-            raise LaunchCrash(f"{s.package} crashed during startup")
+        after = crash_records(p, s.package)
+        new = after.keys() - before.keys()
+        if new:
+            reasons = ", ".join(sorted({after[key] for key in new}))
+            raise LaunchCrash(f"{s.package} crashed during startup ({reasons})")
         if "Error" in result or "Status: timeout" in result:
             raise Error(result)
     elif isinstance(s, Inspect):
