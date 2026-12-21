@@ -337,13 +337,45 @@ def state(phone):
     return "offline"
 
 
+def emulator_exit(base):
+    generic = "Emulator exited. Check the phone's emulator.log for details."
+    try:
+        with (base / "emulator.log").open("rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - 65536))
+            tail = log.read(65536).decode(errors="replace")
+    except OSError:
+        return generic
+
+    marker = "not enough space to create userdata partition"
+    if marker not in tail.lower():
+        return generic
+    # Only return numeric capacities, never log lines or personal paths.
+    failure = tail.lower().rsplit(marker, 1)[1][:2048]
+    size = r"(\d+(?:\.\d+)?)\s*([kmgt]i?b)\b"
+    available = re.search(r"\bavailable\s*:?\s*" + size, failure)
+    required = re.search(r"\b(?:need(?:ed|s)?|required)\s*:?\s*" + size, failure)
+    message = "Not enough space to create the userdata partition."
+    if available and required:
+        message += (
+            f" {available[1]} {available[2].upper()} available,"
+            f" {required[1]} {required[2].upper()} required."
+        )
+    return message + " Free space on the AVD volume and start again."
+
+
 def status(name):
     p = read(name)
+    current = state(p)
     return {
         "name": name,
         "agent": p["agent"],
         "owner": owner(name),
-        "state": state(p),
+        "state": current,
+        **(
+            {"start_error": emulator_exit(folder(name))}
+            if current == "offline" and p["pid"]
+            else {}
+        ),
         "serial": f"emulator-{p['port']}" if p["port"] else None,
         "android": "16",
         "play_store": p.get("play_store", False),
@@ -415,7 +447,7 @@ def start(name, wait=True, actor="agent"):
             if s == "online":
                 break
             if s == "offline":
-                raise Error(f"Emulator exited. See {base}/emulator.log")
+                raise Error(emulator_exit(base))
             time.sleep(1)
         else:
             raise Error("Still booting. Check aos list.")

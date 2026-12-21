@@ -102,6 +102,42 @@ def test_inspect_and_resolve():
         a.locate(screen["nodes"] * 2, "hello")
 
 
+@pytest.mark.parametrize("wait", [True, False])
+@pytest.mark.parametrize("low_space", [True, False])
+def test_emulator_exit_diagnostics(phone, monkeypatch, wait, low_space):
+    from types import SimpleNamespace
+
+    def launch(*args, stdout, **kwargs):
+        stdout.write(b"private unrelated message\n")
+        if low_space:
+            stdout.write(
+                b"ERROR | Not enough space to create userdata partition. "
+                b"Available: 1024.50 MB at /Users/private/demo.avd, need 6144.00 MB.\n"
+            )
+        return SimpleNamespace(pid=123)
+
+    monkeypatch.setattr(p, "run", lambda *_: None)
+    monkeypatch.setattr(p, "freeport", lambda: 5554)
+    monkeypatch.setattr(p.subprocess, "Popen", launch)
+    states = iter(
+        ["offline", "starting", "offline"] if not wait else ["offline", "offline"]
+    )
+    monkeypatch.setattr(p, "state", lambda _: next(states))
+    if wait:
+        with pytest.raises(p.Error) as error:
+            p.start(phone)
+        message = str(error.value)
+    else:
+        assert p.start(phone, wait=False, actor="owner")["state"] == "starting"
+        message = p.status(phone)["start_error"]
+    assert "private" not in message and str(p.ROOT) not in message
+    if low_space:
+        assert "1024.50 MB available" in message and "6144.00 MB required" in message
+        assert "AVD" in message
+    else:
+        assert "emulator.log" in message and "space" not in message
+
+
 def test_stop_on_failure_and_redact(phone, monkeypatch):
     monkeypatch.setattr(p, "ready", p.read)
 
