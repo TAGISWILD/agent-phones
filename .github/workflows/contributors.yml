@@ -1,0 +1,37 @@
+name: Refresh contributors
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * *'
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: refresh-contributors
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'TAGISWILD/agent-phones' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Update credits from merged pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/contributors.py
+      - name: Publish changed credits
+        run: |
+          git add README.md docs/contributors.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh contributor credits"
+          git push origin HEAD:main

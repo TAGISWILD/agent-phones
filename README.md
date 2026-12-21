@@ -236,10 +236,12 @@ Use `--state failed` if a task stops with an error. Running reports expire after
 
 ## Contributors
 
-<a href="https://github.com/TAGISWILD"><img src="https://github.com/TAGISWILD.png?size=128" width="58" height="58" alt="@TAGISWILD"></a>
-<a href="https://github.com/Aashutosh-Mahajan"><img src="https://github.com/Aashutosh-Mahajan.png?size=128" width="58" height="58" alt="@Aashutosh-Mahajan"></a>
-<a href="https://github.com/pavitraboga"><img src="https://github.com/pavitraboga.png?size=128" width="58" height="58" alt="@pavitraboga"></a>
+Thanks to everyone who has helped build Agent Phones. This list updates automatically when a new contributor’s pull request merges into `main`.
 
-Thanks to [@TAGISWILD](https://github.com/TAGISWILD), [@Aashutosh-Mahajan](https://github.com/Aashutosh-Mahajan) and [@pavitraboga](https://github.com/pavitraboga) for building and improving Agent Phones.
+<!-- contributors:start -->
+<a href="https://github.com/TAGISWILD"><img src="https://github.com/TAGISWILD.png?size=128" width="58" height="58" alt="@TAGISWILD" title="@TAGISWILD"></a>
+<a href="https://github.com/Aashutosh-Mahajan"><img src="https://github.com/Aashutosh-Mahajan.png?size=128" width="58" height="58" alt="@Aashutosh-Mahajan" title="@Aashutosh-Mahajan"></a>
+<a href="https://github.com/pavitraboga"><img src="https://github.com/pavitraboga.png?size=128" width="58" height="58" alt="@pavitraboga" title="@pavitraboga"></a>
+<!-- contributors:end -->
 
 [See all contributors](https://github.com/TAGISWILD/agent-phones/graphs/contributors) · [Find an open issue](https://github.com/TAGISWILD/agent-phones/issues) · [Read the contribution guide](CONTRIBUTIONS.md)
