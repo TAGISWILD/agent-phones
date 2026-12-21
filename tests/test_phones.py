@@ -534,3 +534,71 @@ def test_batch_rejects_blank_labels_before_execution(op):
         a.validate([{"op": "key", "key": "home"}, {"op": op, "label": " \t "}])
     assert exc.value.errors()[0]["loc"] == (1, op, "label")
     assert a.validate([{"op": op, "label": " OK "}])[0].label == " OK "
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_idle_fallback_stops_after_two_dumps(phone, monkeypatch, timeout):
+    import subprocess
+
+    calls = []
+
+    def dump(_, *args, **kwargs):
+        calls.append((args, kwargs["timeout"]))
+        if timeout:
+            raise p.Error("timed out") from subprocess.TimeoutExpired("adb", 18)
+        return "ERROR: could not get idle state."
+
+    monkeypatch.setattr(p, "ready", p.read)
+    monkeypatch.setattr(a, "adb", dump)
+    monkeypatch.setattr(a.time, "sleep", lambda _: None)
+    with pytest.raises(p.Error) as error:
+        a.execute(phone, [a.Click(op="click", label="About")])
+    assert error.value.details["reason"] == (
+        "ui_dump_timeout" if timeout else "ui_not_idle"
+    )
+    assert error.value.details["fallback"] == "screenshot"
+    assert calls == [(("exec-out", "uiautomator", "dump", "/dev/tty"), 18)] * 2
+
+
+def test_owner_takes_control_during_dump_retry(phone, monkeypatch):
+    calls = []
+
+    def dump(*args, **kwargs):
+        calls.append(args)
+        return "ERROR: could not get idle state."
+
+    monkeypatch.setattr(a, "adb", dump)
+    monkeypatch.setattr(a.time, "sleep", lambda _: (p.folder(phone) / "owner").touch())
+    with pytest.raises(p.Error, match="Owner has control"):
+        a.snapshot(p.read(phone), "agent")
+    assert len(calls) == 1
+
+
+@pytest.mark.anyio
+async def test_idle_fallback_clients(phone, monkeypatch, capsys):
+    import sys
+
+    from agentic_os import bridge, cli
+
+    monkeypatch.setattr(p, "ready", p.read)
+    monkeypatch.setattr(
+        a, "adb", lambda *args, **kwargs: "ERROR: could not get idle state."
+    )
+    monkeypatch.setattr(sys, "argv", ["aos", "inspect", phone, "--readable"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["reason"] == "ui_not_idle"
+    assert payload["fallback"] == "screenshot"
+    async with AsyncClient(
+        transport=ASGITransport(app=build()), base_url="http://127.0.0.1:8765"
+    ) as client:
+        response = await client.post(
+            f"/api/phones/{phone}/batch",
+            json=[{"op": "inspect"}],
+            headers={"Authorization": "Bearer " + p.api_token()},
+        )
+        assert response.status_code == 409
+        assert response.json() == payload
+    result = await bridge.server.call_tool("inspect_screen", {"phone": phone})
+    assert result.isError and result.structuredContent == payload

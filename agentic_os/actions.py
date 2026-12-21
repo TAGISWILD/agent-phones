@@ -2,6 +2,7 @@
 
 import re
 import shlex
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -120,7 +121,9 @@ KEYS = {
 def parse_ui(xml):
     if "could not get idle state" in xml and "<hierarchy" not in xml:
         raise Error(
-            "Android did not reach an idle state. Use a screenshot on continuously updating screens."
+            "Android did not reach an idle state. Use a screenshot on continuously updating screens.",
+            reason="ui_not_idle",
+            fallback="screenshot",
         )
     try:
         root = ET.fromstring(xml[: xml.index("</hierarchy>") + 12])
@@ -192,15 +195,31 @@ def parse_ui(xml):
 def snapshot(p, actor):
     # Android can report a transient null hierarchy during an app transition.
     for attempt in range(2):
+        ph.allowed(p["name"], actor)
         try:
-            return parse_ui(
+            screen = parse_ui(
                 adb(p, "exec-out", "uiautomator", "dump", "/dev/tty", timeout=18)
             )
-        except Error:
-            if attempt:
-                raise
+        except Error as exc:
             ph.allowed(p["name"], actor)
+            if attempt:
+                if isinstance(exc.__cause__, subprocess.TimeoutExpired):
+                    raise Error(
+                        "Android UI dump timed out. Request a screenshot to inspect the display.",
+                        reason="ui_dump_timeout",
+                        fallback="screenshot",
+                    ) from exc
+                if "could not get idle state" in str(exc):
+                    raise Error(
+                        "Android did not reach an idle state. Request a screenshot.",
+                        reason="ui_not_idle",
+                        fallback="screenshot",
+                    ) from exc
+                raise
             time.sleep(0.4)
+        else:
+            ph.allowed(p["name"], actor)
+            return screen
 
 
 def match_indices(nodes, label):

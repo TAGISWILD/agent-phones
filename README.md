@@ -152,6 +152,8 @@ Open resumes existing app state by default. Use `open pixel com.android.settings
 
 Use `./aos inspect pixel --readable` for one control per line with center coordinates, text, descriptions and short resource IDs. Plain `inspect` keeps the JSON output.
 
+Each screen read attempts at most two UI dumps (18 seconds each, with a 0.4 second pause). If Android stays busy or the dump times out, errors include `reason` (`ui_not_idle` or `ui_dump_timeout`) and `fallback: "screenshot"`. After checking control, request a fresh image with `./aos screenshot pixel screen.png`, REST `GET /api/phones/pixel/screenshot` or MCP `screenshot`. AOS never saves an image automatically on failure. Avoid reusing earlier coordinates.
+
 ```sh
 ./aos open pixel com.android.settings --reset-task
 ./aos click pixel 'About emulated device' --scroll down
