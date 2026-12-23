@@ -1,5 +1,6 @@
 """One action vocabulary shared by the CLI, dashboard, REST and MCP."""
 
+import math
 import re
 import shlex
 import subprocess
@@ -7,8 +8,17 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from . import phones as ph
 from .phones import Error, adb
@@ -73,12 +83,74 @@ class Text(Step):
     text: str = Field(min_length=1, max_length=1000, pattern=r"^[ -~]+$")
 
 
+Package = Annotated[
+    str,
+    Field(pattern=r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$", max_length=200),
+]
+
+
 class Open(Step):
     op: Literal["open"]
     reset_task: bool = False
-    package: str = Field(
-        pattern=r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$", max_length=200
-    )
+    package: Package | None = None
+    url: str | None = Field(default=None, max_length=4096)
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if (self.package is None) == (self.url is None):
+            raise ValueError("Choose one package or URL.")
+        if self.url is not None:
+            link = urlsplit(self.url)
+            if (
+                self.reset_task
+                or not link.scheme
+                or not link.hostname
+                or link.scheme in {"file", "intent", "content", "javascript", "data"}
+                or any(ch.isspace() or not ch.isprintable() for ch in self.url)
+            ):
+                raise ValueError(
+                    "Use a web or app link with a host, without --reset-task."
+                )
+            _ = link.port
+        return self
+
+
+class Close(Step):
+    op: Literal["close"]
+    package: Package
+
+
+class Animations(Step):
+    op: Literal["animations"]
+    mode: Literal["on", "off", "status"] = "status"
+
+
+class Theme(Step):
+    op: Literal["theme"]
+    mode: Literal["dark", "light"]
+
+
+class Push(Step):
+    op: Literal["push"]
+    source: str = Field(min_length=1)
+    destination: str = Field(pattern=r"^/sdcard/[a-zA-Z0-9_. /-]+$", max_length=1024)
+
+    @field_validator("destination")
+    @classmethod
+    def shared_path(cls, value):
+        if any(
+            part in ("", ".", "..") for part in value.removesuffix("/").split("/")[2:]
+        ):
+            raise ValueError("Use a path inside /sdcard without traversal.")
+        return value
+
+    @field_validator("source")
+    @classmethod
+    def local_file(cls, value):
+        path = Path(value).expanduser().resolve()
+        if not path.is_file():
+            raise ValueError("Choose a regular file.")
+        return str(path)
 
 
 class Find(Step):
@@ -105,11 +177,27 @@ class Wait(Step):
 
 
 Action = Annotated[
-    Tap | Swipe | Key | Text | Open | Find | Click | Inspect | Wait,
+    Tap
+    | Swipe
+    | Key
+    | Text
+    | Open
+    | Close
+    | Animations
+    | Theme
+    | Find
+    | Click
+    | Inspect
+    | Wait,
     Field(discriminator="op"),
 ]
 Batch = Annotated[list[Action], Field(min_length=1, max_length=100)]
 validate = TypeAdapter(Batch).validate_python
+# Only the local CLI may select files from the host filesystem.
+LocalAction = Annotated[Action | Push, Field(discriminator="op")]
+validate_local = TypeAdapter(
+    Annotated[list[LocalAction], Field(min_length=1, max_length=100)]
+).validate_python
 KEYS = {
     "recents": "APP_SWITCH",
     "delete": "DEL",
@@ -121,7 +209,7 @@ KEYS = {
 def parse_ui(xml):
     if "could not get idle state" in xml and "<hierarchy" not in xml:
         raise Error(
-            "Android did not reach an idle state. Use a screenshot on continuously updating screens.",
+            "Android did not reach an idle state. Try aos animations <phone> off or request a screenshot.",
             reason="ui_not_idle",
             fallback="screenshot",
         )
@@ -143,6 +231,7 @@ def parse_ui(xml):
         if len(bounds) != 4 or bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
             # A skipped wrapper must not discard the ancestor's visible area.
             for child in n:
+                targets[child] = targets.get(n)
                 clips[child] = clips.get(n)
             continue
         # Android often omits off-screen rows altogether. Some providers
@@ -211,7 +300,7 @@ def snapshot(p, actor):
                     ) from exc
                 if "could not get idle state" in str(exc):
                     raise Error(
-                        "Android did not reach an idle state. Request a screenshot.",
+                        "Android did not reach an idle state. Try aos animations <phone> off or request a screenshot.",
                         reason="ui_not_idle",
                         fallback="screenshot",
                     ) from exc
@@ -362,6 +451,43 @@ def crash_records(phone, package):
     return crashes
 
 
+SCALES = (
+    "window_animation_scale",
+    "transition_animation_scale",
+    "animator_duration_scale",
+)
+
+
+def animation_settings(p, mode, actor):
+    scales = {}
+    for key in SCALES:
+        if mode != "status":
+            ph.allowed(p["name"], actor)
+            adb(
+                p,
+                "shell",
+                "settings",
+                "put",
+                "global",
+                key,
+                "1" if mode == "on" else "0",
+            )
+        ph.allowed(p["name"], actor)
+        raw = adb(p, "shell", "settings", "get", "global", key).strip()
+        try:
+            value = 1.0 if raw == "null" else float(raw)
+        except ValueError as exc:
+            raise Error("Invalid Android animation scale.") from exc
+        if not math.isfinite(value) or value < 0:
+            raise Error("Invalid Android animation scale.")
+        scales[key] = value
+    values = set(scales.values())
+    actual = "off" if values == {0} else "on" if all(values) else "mixed"
+    if mode != "status" and values != {int(mode == "on")}:
+        raise Error("Android did not confirm all animation scales.")
+    return {"animations": actual, "scales": scales}
+
+
 def perform(p, s, actor):
     name = p["name"]
     if isinstance(s, Tap):
@@ -378,6 +504,29 @@ def perform(p, s, actor):
                 send_input(p, "text", "%")
             if part:
                 send_input(p, "text", part.replace(" ", "%s"))
+    elif isinstance(s, Animations):
+        return animation_settings(p, s.mode, actor)
+    elif isinstance(s, Theme):
+        return ph.set_theme(p, s.mode, actor)
+    elif isinstance(s, Close):
+        adb(p, "shell", "am", "force-stop", s.package)
+    elif isinstance(s, Push):
+        adb(p, "push", s.source, s.destination, timeout=120)
+    elif isinstance(s, Open) and s.url is not None:
+        result = adb(
+            p,
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            shlex.quote(s.url),
+            timeout=25,
+        )
+        if "Error:" in result or "Status: timeout" in result:
+            raise Error("Android could not open this link.")
     elif isinstance(s, Open):
         activity = adb(
             p,
@@ -437,7 +586,19 @@ def describe(s):
     if isinstance(s, Key):
         return "Pressed " + s.key.replace("_", " ").title()
     if isinstance(s, Open):
-        return "Opened " + s.package
+        return "Opened " + s.package if s.package else "Opened link"
+    if isinstance(s, Animations):
+        return (
+            "Read animation scales"
+            if s.mode == "status"
+            else "Turned animations " + s.mode
+        )
+    if isinstance(s, Theme):
+        return "Set Android to " + s.mode + " mode"
+    if isinstance(s, Close):
+        return "Force-stopped " + s.package
+    if isinstance(s, Push):
+        return "Copied file to shared storage"
     if isinstance(s, Tap):
         return f"Tapped ({s.x}, {s.y})"
     return {
@@ -458,7 +619,11 @@ def execute(name, steps, actor="agent"):
             try:
                 ph.allowed(name, actor)
                 title = {
-                    "open": "Open app",
+                    "open": "Open app or link",
+                    "push": "Copy file",
+                    "theme": "Phone theme",
+                    "animations": "Android animations",
+                    "close": "Force-stop app",
                     "key": "Press key",
                     "tap": "Tap screen",
                     "click": "Tap element",
@@ -469,7 +634,7 @@ def execute(name, steps, actor="agent"):
                     "wait": "Wait",
                 }[s.op]
                 detail = f"Step {i} of {len(steps)}"
-                if isinstance(s, Open):
+                if isinstance(s, Open) and s.package:
                     detail += " · " + s.package[:80]
                 if isinstance(s, Key):
                     detail += " · " + s.key

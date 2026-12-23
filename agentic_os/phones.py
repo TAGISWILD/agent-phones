@@ -220,7 +220,9 @@ def control(name, take):
     read(name)
     path = folder(name) / "owner"
     if take:
-        path.touch()
+        with lock(ROOT / "registry.lock"):
+            read(name)
+            path.touch()
         # A running batch yields at its next action boundary.
         with lock(path.parent / "input.lock"):
             pass
@@ -545,3 +547,62 @@ def working(name, actor, title, detail="", percent=None):
         raise
     else:
         report(name, title, detail, 100, "done", "android")
+
+
+def set_theme(phone, mode, actor):
+    value = "yes" if mode == "dark" else "no"
+    adb(phone, "shell", "cmd", "uimode", "night", value)
+    allowed(phone["name"], actor)
+    result = adb(ready(phone["name"]), "shell", "cmd", "uimode", "night")
+    if f"night mode: {value}" not in result.lower():
+        raise Error("Android did not confirm the theme. Try Display settings.")
+    return {"theme": mode}
+
+
+def deletion_paths(name):
+    base = folder(name)
+    p = read(name)
+    avd = p["avd"]
+    if p["name"] != name or not re.fullmatch(
+        r"aos_" + re.escape(name) + r"_[0-9a-f]{8}", avd
+    ):
+        raise Error("Unexpected AVD identity. Refusing to delete.")
+    directory = AVDS / (avd + ".avd")
+    ini = AVDS / (avd + ".ini")
+    for path in (base.parent, base, AVDS, directory, ini):
+        if path.is_symlink() or path.resolve() != path:
+            raise Error("Refusing to delete a linked storage path.")
+    if owner(name):
+        raise Error("Release owner control before deleting this phone.")
+    if state(p) != "offline" or (directory / "hardware-qemu.ini.lock").exists():
+        raise Error("Stop the phone before deleting it.")
+    return avd, directory, ini, base
+
+
+def deletion_info(name):
+    with lock(ROOT / "registry.lock"):
+        avd, directory, ini, base = deletion_paths(name)
+        size = ini.stat().st_size if ini.exists() else 0
+        for root in (directory, base):
+            for path in root.rglob("*"):
+                if not path.is_symlink() and path.is_file():
+                    stat = path.stat()
+                    size += (
+                        stat.st_blocks * 512
+                        if hasattr(stat, "st_blocks")
+                        else stat.st_size
+                    )
+        return {"name": name, "avd": avd, "bytes": size}
+
+
+def delete(name, expected_avd):
+    # Keep metadata until the AVD is gone so interrupted removal can be retried.
+    with lock(ROOT / "registry.lock"):
+        avd, directory, ini, base = deletion_paths(name)
+        if avd != expected_avd:
+            raise Error("Phone changed. Confirm deletion again.")
+        if directory.exists():
+            shutil.rmtree(directory)
+        ini.unlink(missing_ok=True)
+        shutil.rmtree(base)
+    return {"deleted": name}

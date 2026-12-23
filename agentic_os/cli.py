@@ -44,6 +44,11 @@ def parser():
         "screenshot",
         "inspect",
         "open",
+        "animations",
+        "theme",
+        "close",
+        "push",
+        "delete",
         "tap",
         "click",
         "swipe",
@@ -103,31 +108,70 @@ def parser():
                 p.add_argument(arg, type=int)
             if name == "swipe":
                 p.add_argument("--ms", type=int, default=300)
-        elif name in ("open", "key", "text"):
-            if name == "open":
-                p.add_argument(
-                    "--reset-task",
-                    action="store_true",
-                    help="Clear the navigation stack before launching",
-                )
-            p.add_argument({"open": "package", "key": "key", "text": "text"}[name])
+        elif name == "open":
+            group = p.add_mutually_exclusive_group(required=True)
+            group.add_argument("package", nargs="?")
+            group.add_argument("--url")
+            p.add_argument(
+                "--reset-task",
+                action="store_true",
+                help="Clear the navigation stack before launching a package",
+            )
+        elif name == "animations":
+            p.add_argument(
+                "mode", nargs="?", default="status", choices=["on", "off", "status"]
+            )
+        elif name == "theme":
+            p.add_argument("mode", choices=["dark", "light"])
+        elif name == "push":
+            p.add_argument("source")
+            p.add_argument("destination")
+        elif name == "delete":
+            p.add_argument(
+                "--yes",
+                action="store_true",
+                help="Permanently delete without prompting",
+            )
+        elif name in ("close", "key", "text"):
+            p.add_argument("package" if name == "close" else name)
     return root
 
 
 def readable(screen):
     lines = [screen["package"] or "Android"]
-    for node in screen["nodes"]:
-        labels = list(
-            dict.fromkeys(t for t in (node["text"], node["description"]) if t)
-        )
-        if not labels and not ("clickable" in node["flags"] and node["id"]):
+    seen = set()
+    for index, node in enumerate(screen["nodes"]):
+        target = node.get("click_target")
+        if target is None and "clickable" in node["flags"]:
+            target = index
+        control = screen["nodes"][target] if target is not None else node
+        labels = []
+        for value in (node["text"], node["description"]):
+            if not value or value in labels:
+                continue
+            if target is not None:
+                key = (target, value.casefold())
+                if key in seen:
+                    continue
+                seen.add(key)
+            labels.append(value)
+        if not labels and (
+            node["text"] or node["description"] or not (node["id"] and target == index)
+        ):
             continue
-        l, t, r, b = node["bounds"]
+        l, t, r, b = control["bounds"]
         rid = node["id"].split(":id/")[-1]
         title = " / ".join(" ".join(value.split()) for value in labels)
+        flags = ["tap"] if target is not None else []
+        flags.extend(
+            f
+            for f in ("checked", "selected", "scrollable")
+            if f in node["flags"] or f in control["flags"]
+        )
         lines.append(
             f"{(l + r) // 2:4},{(t + b) // 2:4}  {title}"
             + (f"  [{rid}]" if rid else "")
+            + ("  (" + ", ".join(flags) + ")" if flags else "")
         )
     return "\n".join(lines)
 
@@ -167,6 +211,21 @@ def dispatch(ns):
         return item
     if cmd == "create":
         return ph.create(name, ns.agent, play_store=ns.play_store)
+    if cmd == "delete":
+        info = ph.deletion_info(name)
+        print(
+            f"Delete {name} ({info['bytes']:,} bytes), including all apps, files and sign-ins?",
+            file=sys.stderr,
+        )
+        if not ns.yes:
+            if not sys.stdin.isatty():
+                raise ph.Error(
+                    "Confirmation required. Use --yes for non-interactive deletion."
+                )
+            print(f"Type {name} to confirm: ", end="", file=sys.stderr, flush=True)
+            if sys.stdin.readline().strip() != name:
+                raise ph.Error("Deletion cancelled.")
+        return ph.delete(name, info["avd"])
     if cmd == "start":
         return ph.start(name, not ns.no_wait)
     if cmd == "stop":
@@ -208,7 +267,7 @@ def dispatch(ns):
     from pydantic import ValidationError
 
     try:
-        steps = act.validate(batch)
+        steps = act.validate_local(batch)
     except ValidationError as exc:
         errors = exc.errors(include_input=False, include_url=False)
         print(json.dumps({"error": errors}, default=str), file=sys.stderr)

@@ -105,6 +105,12 @@ Use unique lowercase IDs of up to 31 characters starting with a letter. Digits, 
 
 The default storage directory is `~/.agentic-os` on Unix and `%USERPROFILE%\.agentic-os` on Windows. Override it with the same absolute `AOS_HOME` for all three interfaces. Android data is in `avd/`, and each phone has metadata, the last 100 activity records and an emulator log under `phones/<id>/`. The activity feed omits typed text and screen contents. The CLI checks the registered AVD name before sending commands. Existing Android Studio phones stay outside the registry.
 
+### Remove a phone
+
+Stop the phone and release owner control. In single-phone view, choose **Delete**, check the storage estimate and type the phone ID. The local CLI equivalent is `./aos delete pixel`. Both permanently remove the virtual device, its apps, files, sign-ins and activity. This cannot be undone.
+
+For scripts, `./aos delete pixel --yes` skips the prompt. The CLI trusts anyone with local shell access. Dashboard deletion requires the owner session. The agent REST token and MCP cannot delete phones.
+
 ### Optional Google Play image
 
 To use the Play Store, create a separate phone with Google's Android 16 Play Store image. This leaves existing phones, app data and logins intact. The new phone needs its own sign-in. Check available disk space and `play_store_installed` in `./aos doctor` before downloading the image.
@@ -136,7 +142,11 @@ Batches accept 1–100 ordered steps. The entire input is validated first. Execu
 
 | Operation | Required fields | Optional fields |
 | --- | --- | --- |
-| open | package | reset_task (default false) |
+| open | package or url | reset_task (package only, default false) |
+| close | package | |
+| theme | mode (dark or light) | |
+| animations | | mode (status, on or off, defaults to status) |
+| push (local CLI only) | source, destination | |
 | tap | x, y | |
 | swipe | x, y, x2, y2 | ms (default 300) |
 | key | key | |
@@ -148,9 +158,32 @@ Batches accept 1–100 ordered steps. The entire input is validated first. Execu
 
 Open resumes existing app state by default. Use `open pixel com.android.settings --reset-task` for a repeatable launch from the main screen. This clears that app’s task stack and may discard unsaved edits.
 
+### Test an app
+
+```sh
+./aos push pixel ./sample.pdf /sdcard/Download/
+./aos open pixel --url 'myapp://settings'
+./aos close pixel com.example.app
+./aos theme pixel dark
+./aos animations pixel
+./aos animations pixel off
+./aos animations pixel on
+```
+
+Use a web URL or a deep link with a host and an installed handler. `close` force-stops the package and can discard unsaved work. `push` copies one local file into shared storage under `/sdcard/` and can overwrite an existing file. Only the CLI and local CLI batches accept host file paths for this operation. These actions respect owner takeover and record activity.
+
+If a screen keeps returning `ui_not_idle`, try disabling animations on that phone. This sets the window, transition and animator scales to zero. Turning animations on sets all three to 1. Android keeps the setting across restarts. Apps with custom animations may still need a screenshot. AOS leaves the original settings alone until you change them.
+
+Send `[{"op":"animations","mode":"off"},{"op":"animations"}]` to REST `POST /api/phones/pixel/batch` or as the `steps` argument to MCP `run_batch`. Each result reports the mode and individual scales.
+
 ### Finding controls
 
-Use `./aos inspect pixel --readable` for one control per line with center coordinates, text, descriptions and short resource IDs. Plain `inspect` keeps the JSON output.
+Use `./aos inspect pixel --readable` for one control per line with center coordinates, text, descriptions and short resource IDs. Plain `inspect` keeps the JSON output. Labels sharing a tap target appear once per label, with the target’s center. Separate buttons with identical text stay distinct. Flags include `tap`, `checked`, `selected` and `scrollable`.
+
+```text
+ 360, 920  Delete 1 item?
+ 360,1352  Delete 1  (tap)
+```
 
 Each screen read attempts at most two UI dumps (18 seconds each, with a 0.4 second pause). If Android stays busy or the dump times out, errors include `reason` (`ui_not_idle` or `ui_dump_timeout`) and `fallback: "screenshot"`. After checking control, request a fresh image with `./aos screenshot pixel screen.png`, REST `GET /api/phones/pixel/screenshot` or MCP `screenshot`. AOS never saves an image automatically on failure. Avoid reusing earlier coordinates.
 

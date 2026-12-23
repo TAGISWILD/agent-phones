@@ -118,6 +118,7 @@ function render(phones) {
   $("device").hidden = !p;
   $("empty").hidden = !!p;
   $("power").hidden = !p;
+  $("deletePhone").hidden = p?.state !== "offline" || p.owner;
   $("status").hidden = !p;
   $("take").disabled = !p;
   $("matchTheme").hidden = !p?.owner || p.state !== "online";
@@ -426,6 +427,26 @@ POST /api/phones/${name}/batch
 
 [{"op":"key","key":"home"}]</pre>`,
   );
+};
+$("deletePhone").onclick = async () => {
+  const name = current;
+  const path = here("delete");
+  try {
+    const info = await api(path);
+    const size = (info.bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 });
+    form(
+      "Delete " + name + "?",
+      "<p>Permanently remove " + size + " MiB of storage, including apps, files and sign-ins. This cannot be undone.</p>" +
+        '<label>Type ' + name + ' to confirm<input name="confirm" required autocomplete="off" autofocus></label>',
+      "Delete permanently",
+      async (data) => {
+        await api(path, {confirm: data.get("confirm"), avd: info.avd});
+        notify(name + " deleted.");
+      },
+    );
+  } catch (e) {
+    showError(e);
+  }
 };
 $("power").onclick = async () => {
   const name = current;

@@ -16,6 +16,11 @@ from . import phones as ph
 STATIC = Path(__file__).parent / "static"
 
 
+class ConfirmDelete(BaseModel):
+    confirm: str
+    avd: str
+
+
 class NewPhone(BaseModel):
     name: str
     agent: str | None = None
@@ -115,15 +120,23 @@ def build(port=8765):
         with ph.lock(ph.folder(name) / "input.lock"):
             ph.allowed(name, "owner")
             phone = ph.ready(name)
-            value = "yes" if mode == "dark" else "no"
-            ph.adb(phone, "shell", "cmd", "uimode", "night", value)
-            result = ph.adb(ph.ready(name), "shell", "cmd", "uimode", "night")
-            if f"night mode: {value}" not in result.lower():
-                raise ph.Error(
-                    "Android did not confirm the theme. Try Display settings."
-                )
+            result = ph.set_theme(phone, mode, "owner")
             ph.event(name, "owner", f"Set Android to {mode} mode")
-        return {"theme": mode}
+        return result
+
+    @api.get("/api/phones/{name}/delete")
+    def deletion_info(name: str, request: Request):
+        if not request.state.owner:
+            return Response(status_code=403)
+        return ph.deletion_info(name)
+
+    @api.post("/api/phones/{name}/delete")
+    def delete(name: str, data: ConfirmDelete, request: Request):
+        if not request.state.owner:
+            return Response(status_code=403)
+        if data.confirm != name:
+            raise ph.Error("Type the phone ID to confirm deletion.")
+        return ph.delete(name, data.avd)
 
     @api.post("/api/phones/{name}/start")
     def start(name: str, request: Request):

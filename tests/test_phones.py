@@ -638,3 +638,199 @@ async def test_idle_fallback_clients(phone, monkeypatch, capsys):
         assert response.json() == payload
     result = await bridge.server.call_tool("inspect_screen", {"phone": phone})
     assert result.isError and result.structuredContent == payload
+
+
+def test_readable_marks_shared_targets_but_keeps_distinct_buttons():
+    from agentic_os.cli import readable
+
+    screen = a.parse_ui("""<hierarchy>
+    <node text="Delete 1 item?" bounds="[0,0][100,20]"/>
+    <node text="Delete" clickable="true" selected="true" bounds="[0,20][100,60]">
+      <node bounds="[0,0][0,0]"><node text="Delete" bounds="[20,30][80,40]"/></node>
+    </node>
+    <node text="Delete" clickable="true" bounds="[0,60][100,80]"/>
+    </hierarchy>""")
+    assert readable(screen).splitlines()[1:] == [
+        "  50,  10  Delete 1 item?",
+        "  50,  40  Delete  (tap, selected)",
+        "  50,  70  Delete  (tap)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"op": "animations", "mode": "maybe"},
+        {"op": "theme", "mode": "night"},
+        {"op": "close", "package": "com.bad;echo"},
+        {"op": "open", "url": "not a link"},
+        {"op": "open", "url": "file:///sdcard/secret"},
+        {"op": "open", "url": "myapp://settings", "reset_task": True},
+        {"op": "open", "url": "myapp://settings", "package": "org.demo"},
+        {"op": "open"},
+        {"op": "push", "source": __file__, "destination": "/sdcard/../data/x"},
+        {"op": "push", "source": __file__, "destination": "/data/x"},
+        {"op": "push", "source": __file__, "destination": "/sdcard/Download/.."},
+    ],
+)
+def test_invalid_app_actions(step):
+    with pytest.raises(ValidationError):
+        a.validate_local([{"op": "key", "key": "home"}, step])
+
+
+def test_app_actions_and_log(phone, monkeypatch):
+    import shlex
+
+    from agentic_os import cli
+
+    calls = []
+    monkeypatch.setattr(p, "ready", p.read)
+    monkeypatch.setattr(a, "adb", lambda _, *args, **kw: calls.append(args) or "")
+    url = "myapp://settings?x=1&y=2"
+    for args in [
+        ["open", phone, "--url", url],
+        ["close", phone, "org.example"],
+        ["push", phone, __file__, "/sdcard/Download/"],
+    ]:
+        cli.dispatch(cli.parser().parse_args(args))
+    assert calls[0][-1] == shlex.quote(url)
+    assert calls[1] == ("shell", "am", "force-stop", "org.example")
+    assert calls[2] == ("push", str(Path(__file__).resolve()), "/sdcard/Download/")
+    assert len(p.events(phone)) == 3
+    assert url not in str(p.events(phone)) and __file__ not in str(p.events(phone))
+    with pytest.raises(ValidationError):
+        a.validate(
+            [{"op": "push", "source": __file__, "destination": "/sdcard/Download/"}]
+        )
+    p.control(phone, True)
+    for step in [
+        {"op": "close", "package": "org.example"},
+        {"op": "animations", "mode": "off"},
+        {"op": "theme", "mode": "dark"},
+        {"op": "open", "url": url},
+        {"op": "push", "source": __file__, "destination": "/sdcard/Download/"},
+    ]:
+        with pytest.raises(p.Error, match="Owner has control"):
+            a.execute(phone, a.validate_local([step]))
+    assert len(calls) == 3
+
+
+@pytest.mark.anyio
+async def test_animation_clients(phone, monkeypatch):
+    from agentic_os import bridge, cli
+
+    values = {}
+
+    def settings(_, shell, command, verb, namespace, key, *args):
+        assert (shell, command, namespace) == ("shell", "settings", "global")
+        if verb == "put":
+            values[key] = args[0]
+        return values.get(key, "null")
+
+    monkeypatch.setattr(p, "ready", p.read)
+    monkeypatch.setattr(a, "adb", settings)
+    assert (
+        cli.dispatch(cli.parser().parse_args(["animations", phone]))["results"][0][
+            "animations"
+        ]
+        == "on"
+    )
+    assert not values
+    async with AsyncClient(
+        transport=ASGITransport(app=build()), base_url="http://127.0.0.1:8765"
+    ) as client:
+        res = await client.post(
+            f"/api/phones/{phone}/batch",
+            headers={"Authorization": "Bearer " + p.api_token()},
+            json=[{"op": "animations", "mode": "off"}],
+        )
+        assert res.json()["results"][0]["animations"] == "off"
+        assert values == dict.fromkeys(a.SCALES, "0")
+    result = await bridge.server.call_tool(
+        "run_batch",
+        {
+            "phone": phone,
+            "steps": [{"op": "animations"}, {"op": "animations", "mode": "on"}],
+        },
+    )
+    assert values == dict.fromkeys(a.SCALES, "1")
+    assert "off" in str(result)
+    assert "Turned animations off" in str(p.events(phone))
+
+
+@pytest.fixture()
+def disposable(phone):
+    meta = p.read(phone)
+    avd = meta["avd"] + "_12345678"
+    p.save(p.folder(phone) / "phone.json", dict(meta, avd=avd))
+    directory = p.AVDS / (avd + ".avd")
+    directory.mkdir()
+    (directory / "userdata").write_bytes(b"test")
+    ini = p.AVDS / (avd + ".ini")
+    ini.touch()
+    return avd, directory, ini
+
+
+@pytest.mark.parametrize("missing", ["directory", "ini", None])
+def test_delete_partial(phone, disposable, missing):
+    import shutil
+
+    from agentic_os import cli
+
+    _, directory, ini = disposable
+    other = p.AVDS / "aos_other_12345678.avd"
+    other.mkdir()
+    if missing == "directory":
+        shutil.rmtree(directory)
+    if missing == "ini":
+        ini.unlink()
+    assert p.deletion_info(phone)["bytes"] >= 0
+    assert cli.dispatch(cli.parser().parse_args(["delete", phone, "--yes"])) == {
+        "deleted": phone
+    }
+    assert other.exists() and not directory.exists() and not ini.exists()
+    assert not p.folder(phone).exists() and phone not in p.names()
+
+
+def test_delete_refusals(phone, disposable, monkeypatch):
+    import io
+
+    from agentic_os import cli
+
+    avd, directory, ini = disposable
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(p.Error, match="Confirmation"):
+        cli.dispatch(cli.parser().parse_args(["delete", phone]))
+    with pytest.raises(p.Error, match="changed"):
+        p.delete(phone, "different")
+    p.control(phone, True)
+    with pytest.raises(p.Error, match="Release owner"):
+        p.delete(phone, avd)
+    p.control(phone, False)
+    for state in ("starting", "online"):
+        monkeypatch.setattr(p, "state", lambda _, state=state: state)
+        with pytest.raises(p.Error, match="Stop"):
+            p.delete(phone, avd)
+    assert directory.exists() and ini.exists()
+
+
+@pytest.mark.anyio
+async def test_dashboard_delete(phone, disposable):
+    async with AsyncClient(
+        transport=ASGITransport(app=build()), base_url="http://127.0.0.1:8765"
+    ) as client:
+        token = re.search(
+            r'name="session" content="([^"]+)"', (await client.get("/")).text
+        ).group(1)
+        path = f"/api/phones/{phone}/delete"
+        agent = {"Authorization": "Bearer " + p.api_token()}
+        owner = {"Authorization": "Bearer " + token}
+        data = {"avd": disposable[0], "confirm": phone}
+        assert (await client.post(path, json=data, headers=agent)).status_code == 403
+        assert (
+            await client.post(path, json=dict(data, confirm="wrong"), headers=owner)
+        ).status_code == 409
+        assert (await client.get(path, headers=owner)).json()["name"] == phone
+        assert (await client.post(path, json=data, headers=owner)).json() == {
+            "deleted": phone
+        }
